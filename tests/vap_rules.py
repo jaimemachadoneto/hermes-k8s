@@ -8,6 +8,8 @@ affinity. The quantities: only whole `Mi`, `Gi` and `Ti` values (the plugin send
 
 import re
 
+GPU_NODES = ("home-ops-03", "home-ops-04")
+
 IMAGE_PATTERN = re.compile(
     r"ghcr\.io/jaimemachadoneto/hermes-sandbox"
     r"(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[a-f0-9]{64}"
@@ -120,7 +122,7 @@ def _affinity_ok(pod: dict) -> bool:
         any(
             e["key"] == "kubernetes.io/hostname"
             and e["operator"] == "NotIn"
-            and "home-ops-03" in e.get("values", [])
+            and all(n in e.get("values", []) for n in GPU_NODES)
             for e in term.get("matchExpressions", [])
         )
         for term in required["nodeSelectorTerms"]

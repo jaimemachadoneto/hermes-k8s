@@ -20,6 +20,9 @@ SECRET_PREFIX = "hermes-sandbox-"
 SECRET_VOLUME = "github"
 SECRET_PATH = "/run/secrets/github"
 DEFAULT_PROFILE = "default"
+# The GPU nodes of home-ops get no sandbox. The admission policy refuses a pod that does not
+# exclude each of them.
+GPU_NODES = ["home-ops-03", "home-ops-04"]
 # A profile id of Hermes may have "_", and a Secret name may not. The code refuses a profile
 # that a Secret name cannot hold, so that no two profiles share one Secret.
 _PROFILE = re.compile(r"[a-z0-9]([-a-z0-9]{0,40}[a-z0-9])?")
@@ -163,7 +166,7 @@ def build_sandbox(
                                             {
                                                 "key": "kubernetes.io/hostname",
                                                 "operator": "NotIn",
-                                                "values": ["home-ops-03"],
+                                                "values": list(GPU_NODES),
                                             }
                                         ]
                                     }

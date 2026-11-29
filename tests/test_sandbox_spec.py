@@ -17,6 +17,12 @@ def make():
     return build_sandbox("hermes-abc", image=IMAGE, labels={"hermes-task": "hermes-abc"})
 
 
+def _excluded_nodes(sandbox):
+    affinity = sandbox["spec"]["podTemplate"]["spec"]["affinity"]["nodeAffinity"]
+    required = affinity["requiredDuringSchedulingIgnoredDuringExecution"]
+    return required["nodeSelectorTerms"][0]["matchExpressions"][0]
+
+
 def test_the_copy_of_the_rules_accepts_the_fixture_of_home_ops():
     assert violations(GOOD) == []
 
@@ -35,6 +41,9 @@ def test_the_copy_of_the_rules_accepts_the_fixture_of_home_ops():
         (lambda s: s["spec"]["podTemplate"]["spec"].update(hostNetwork=True), "host"),
         (lambda s: s["spec"]["podTemplate"]["spec"].update(tolerations=[{}]), "scheduling"),
         (lambda s: s["spec"]["podTemplate"]["spec"].pop("affinity"), "affinity"),
+        # Each GPU node must be excluded, not only one of them.
+        (lambda s: _excluded_nodes(s).update(values=["home-ops-03"]), "affinity"),
+        (lambda s: _excluded_nodes(s).update(values=["home-ops-04"]), "affinity"),
         (
             lambda s: s["spec"]["podTemplate"]["spec"]["volumes"][0]["emptyDir"].pop("sizeLimit"),
             "volume",
