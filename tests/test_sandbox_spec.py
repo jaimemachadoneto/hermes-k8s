@@ -17,6 +17,12 @@ def make():
     return build_sandbox("hermes-abc", image=IMAGE, labels={"hermes-task": "hermes-abc"})
 
 
+def _excluded_nodes(sandbox):
+    affinity = sandbox["spec"]["podTemplate"]["spec"]["affinity"]["nodeAffinity"]
+    required = affinity["requiredDuringSchedulingIgnoredDuringExecution"]
+    return required["nodeSelectorTerms"][0]["matchExpressions"][0]
+
+
 def test_the_copy_of_the_rules_accepts_the_fixture_of_home_ops():
     assert violations(GOOD) == []
 
@@ -35,6 +41,9 @@ def test_the_copy_of_the_rules_accepts_the_fixture_of_home_ops():
         (lambda s: s["spec"]["podTemplate"]["spec"].update(hostNetwork=True), "host"),
         (lambda s: s["spec"]["podTemplate"]["spec"].update(tolerations=[{}]), "scheduling"),
         (lambda s: s["spec"]["podTemplate"]["spec"].pop("affinity"), "affinity"),
+        # Each GPU node must be excluded, not only one of them.
+        (lambda s: _excluded_nodes(s).update(values=["home-ops-03"]), "affinity"),
+        (lambda s: _excluded_nodes(s).update(values=["home-ops-04"]), "affinity"),
         (
             lambda s: s["spec"]["podTemplate"]["spec"]["volumes"][0]["emptyDir"].pop("sizeLimit"),
             "volume",
@@ -91,6 +100,40 @@ def test_the_copy_of_the_rules_refuses_a_bad_sandbox(change, rule):
     change(bad)
 
     assert rule in violations(bad)
+
+
+def test_the_excluded_nodes_become_one_notin_term(monkeypatch):
+    monkeypatch.setenv("HERMES_K8S_SANDBOX_EXCLUDE_NODES", " node-a, node-b ,")
+
+    pod = make()["spec"]["podTemplate"]["spec"]
+
+    assert pod["affinity"] == {
+        "nodeAffinity": {
+            "requiredDuringSchedulingIgnoredDuringExecution": {
+                "nodeSelectorTerms": [
+                    {
+                        "matchExpressions": [
+                            {
+                                "key": "kubernetes.io/hostname",
+                                "operator": "NotIn",
+                                "values": ["node-a", "node-b"],
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+    }
+
+
+@pytest.mark.parametrize("value", [None, "", " , "])
+def test_with_no_excluded_nodes_the_pod_has_no_node_affinity(monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv("HERMES_K8S_SANDBOX_EXCLUDE_NODES", raising=False)
+    else:
+        monkeypatch.setenv("HERMES_K8S_SANDBOX_EXCLUDE_NODES", value)
+
+    assert "affinity" not in make()["spec"]["podTemplate"]["spec"]
 
 
 def test_the_sandbox_of_the_plugin_breaks_no_rule_of_the_policy():

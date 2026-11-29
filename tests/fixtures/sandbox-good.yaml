@@ -26,6 +26,7 @@ spec:
                     operator: NotIn
                     values:
                       - home-ops-03
+                      - home-ops-04
       initContainers:
         - name: copy-closure
           image: ghcr.io/jaimemachadoneto/hermes-sandbox:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000000000

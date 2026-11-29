@@ -4,6 +4,7 @@ home-ops accepts only this shape. `tests/vap_rules.py` holds a copy of its rules
 
 from __future__ import annotations
 
+import os
 import re
 
 NAMESPACE = "hermes-sandbox"
@@ -108,6 +109,15 @@ def _volume_spec(nix_base: str | None) -> dict:
     return spec
 
 
+def _excluded_nodes() -> list[str]:
+    """The nodes that get no sandbox, from HERMES_K8S_SANDBOX_EXCLUDE_NODES (comma-separated).
+
+    The deployment knows its nodes, so the plugin names none. Read at each sandbox.
+    """
+    value = os.environ.get("HERMES_K8S_SANDBOX_EXCLUDE_NODES", "")
+    return [node.strip() for node in value.split(",") if node.strip()]
+
+
 def build_sandbox(
     name: str,
     *,
@@ -127,7 +137,7 @@ def build_sandbox(
     metadata: dict = {"name": name, "namespace": NAMESPACE, "labels": dict(labels)}
     if annotations:
         metadata["annotations"] = dict(annotations)
-    return {
+    sandbox = {
         "apiVersion": API_VERSION,
         "kind": "Sandbox",
         "metadata": metadata,
@@ -153,23 +163,6 @@ def build_sandbox(
                         # The volume of a Nix base is large. Change the owner only when the root directory differs.
                         "fsGroupChangePolicy": "OnRootMismatch",
                         "seccompProfile": {"type": "RuntimeDefault"},
-                    },
-                    "affinity": {
-                        "nodeAffinity": {
-                            "requiredDuringSchedulingIgnoredDuringExecution": {
-                                "nodeSelectorTerms": [
-                                    {
-                                        "matchExpressions": [
-                                            {
-                                                "key": "kubernetes.io/hostname",
-                                                "operator": "NotIn",
-                                                "values": ["home-ops-03"],
-                                            }
-                                        ]
-                                    }
-                                ]
-                            }
-                        }
                     },
                     "initContainers": [
                         {
@@ -211,3 +204,23 @@ def build_sandbox(
             ],
         },
     }
+    nodes = _excluded_nodes()
+    if nodes:
+        sandbox["spec"]["podTemplate"]["spec"]["affinity"] = {
+            "nodeAffinity": {
+                "requiredDuringSchedulingIgnoredDuringExecution": {
+                    "nodeSelectorTerms": [
+                        {
+                            "matchExpressions": [
+                                {
+                                    "key": "kubernetes.io/hostname",
+                                    "operator": "NotIn",
+                                    "values": nodes,
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        }
+    return sandbox

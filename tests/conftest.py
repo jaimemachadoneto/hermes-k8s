@@ -11,6 +11,12 @@ from k8s_sandbox.provider import K8sSandboxProvider
 from tools.terminal_tool_backends import _create_environment
 
 
+@pytest.fixture(autouse=True)
+def excluded_nodes(monkeypatch):
+    # The value that the Hermes HelmRelease of home-ops sets. The policy copy needs it.
+    monkeypatch.setenv("HERMES_K8S_SANDBOX_EXCLUDE_NODES", "home-ops-03,home-ops-04")
+
+
 @pytest.fixture
 def cluster(tmp_path):
     return FakeCluster(root=tmp_path / "cluster")
