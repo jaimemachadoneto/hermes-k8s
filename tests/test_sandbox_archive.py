@@ -309,12 +309,52 @@ def test_a_failed_run_of_the_reaper_is_logged_and_the_next_run_still_comes(
     assert "Could not reap the expired sandboxes" in caplog.text
 
 
-def test_the_start_suspends_the_idle_sandboxes_before_the_first_reap(monkeypatch):
+def test_the_start_suspends_the_idle_sandboxes_before_the_first_reap(monkeypatch, tmp_path):
+    import k8s_sandbox
+
+    monkeypatch.setenv("KUBECONFIG", str(tmp_path / "kubeconfig"))
+    order = []
+    monkeypatch.setattr(k8s_sandbox, "_suspend_left_running", lambda: order.append("suspend"))
+    monkeypatch.setattr(k8s_sandbox, "_maintain", lambda stop: order.append("reap"))
+
+    k8s_sandbox._start_sweeps()
+
+    assert order == ["suspend", "reap"]
+
+
+def sweeps_that_record(monkeypatch):
     import k8s_sandbox
 
     order = []
     monkeypatch.setattr(k8s_sandbox, "_suspend_left_running", lambda: order.append("suspend"))
     monkeypatch.setattr(k8s_sandbox, "_maintain", lambda stop: order.append("reap"))
+    return order
+
+
+def test_a_process_with_no_cluster_credentials_does_not_sweep(monkeypatch, tmp_path, caplog):
+    # The Dashboard of Hermes loads the plugins too, but it gets no token of the service account.
+    import k8s_sandbox
+
+    order = sweeps_that_record(monkeypatch)
+    monkeypatch.delenv("KUBECONFIG", raising=False)
+    monkeypatch.setattr(k8s_sandbox, "SERVICE_TOKEN_FILE", str(tmp_path / "no-token"))
+
+    with caplog.at_level(logging.INFO):
+        k8s_sandbox._start_sweeps()
+
+    assert order == []
+    assert "does not suspend or reap" in caplog.text
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def test_a_process_with_the_mounted_token_sweeps(monkeypatch, tmp_path):
+    import k8s_sandbox
+
+    token = tmp_path / "token"
+    token.write_text("a token")
+    order = sweeps_that_record(monkeypatch)
+    monkeypatch.delenv("KUBECONFIG", raising=False)
+    monkeypatch.setattr(k8s_sandbox, "SERVICE_TOKEN_FILE", str(token))
 
     k8s_sandbox._start_sweeps()
 
