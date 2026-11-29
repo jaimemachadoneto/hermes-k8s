@@ -4,6 +4,7 @@ home-ops accepts only this shape. `tests/vap_rules.py` holds a copy of its rules
 
 from __future__ import annotations
 
+import os
 import re
 
 NAMESPACE = "hermes-sandbox"
@@ -20,9 +21,6 @@ SECRET_PREFIX = "hermes-sandbox-"
 SECRET_VOLUME = "github"
 SECRET_PATH = "/run/secrets/github"
 DEFAULT_PROFILE = "default"
-# The GPU nodes of home-ops get no sandbox. The admission policy refuses a pod that does not
-# exclude each of them.
-GPU_NODES = ["home-ops-03", "home-ops-04"]
 # A profile id of Hermes may have "_", and a Secret name may not. The code refuses a profile
 # that a Secret name cannot hold, so that no two profiles share one Secret.
 _PROFILE = re.compile(r"[a-z0-9]([-a-z0-9]{0,40}[a-z0-9])?")
@@ -111,6 +109,15 @@ def _volume_spec(nix_base: str | None) -> dict:
     return spec
 
 
+def _excluded_nodes() -> list[str]:
+    """The nodes that get no sandbox, from HERMES_K8S_SANDBOX_EXCLUDE_NODES (comma-separated).
+
+    The deployment knows its nodes, so the plugin names none. Read at each sandbox.
+    """
+    value = os.environ.get("HERMES_K8S_SANDBOX_EXCLUDE_NODES", "")
+    return [node.strip() for node in value.split(",") if node.strip()]
+
+
 def build_sandbox(
     name: str,
     *,
@@ -130,7 +137,7 @@ def build_sandbox(
     metadata: dict = {"name": name, "namespace": NAMESPACE, "labels": dict(labels)}
     if annotations:
         metadata["annotations"] = dict(annotations)
-    return {
+    sandbox = {
         "apiVersion": API_VERSION,
         "kind": "Sandbox",
         "metadata": metadata,
@@ -156,23 +163,6 @@ def build_sandbox(
                         # The volume of a Nix base is large. Change the owner only when the root directory differs.
                         "fsGroupChangePolicy": "OnRootMismatch",
                         "seccompProfile": {"type": "RuntimeDefault"},
-                    },
-                    "affinity": {
-                        "nodeAffinity": {
-                            "requiredDuringSchedulingIgnoredDuringExecution": {
-                                "nodeSelectorTerms": [
-                                    {
-                                        "matchExpressions": [
-                                            {
-                                                "key": "kubernetes.io/hostname",
-                                                "operator": "NotIn",
-                                                "values": list(GPU_NODES),
-                                            }
-                                        ]
-                                    }
-                                ]
-                            }
-                        }
                     },
                     "initContainers": [
                         {
@@ -214,3 +204,23 @@ def build_sandbox(
             ],
         },
     }
+    nodes = _excluded_nodes()
+    if nodes:
+        sandbox["spec"]["podTemplate"]["spec"]["affinity"] = {
+            "nodeAffinity": {
+                "requiredDuringSchedulingIgnoredDuringExecution": {
+                    "nodeSelectorTerms": [
+                        {
+                            "matchExpressions": [
+                                {
+                                    "key": "kubernetes.io/hostname",
+                                    "operator": "NotIn",
+                                    "values": nodes,
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        }
+    return sandbox

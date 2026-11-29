@@ -102,6 +102,40 @@ def test_the_copy_of_the_rules_refuses_a_bad_sandbox(change, rule):
     assert rule in violations(bad)
 
 
+def test_the_excluded_nodes_become_one_notin_term(monkeypatch):
+    monkeypatch.setenv("HERMES_K8S_SANDBOX_EXCLUDE_NODES", " node-a, node-b ,")
+
+    pod = make()["spec"]["podTemplate"]["spec"]
+
+    assert pod["affinity"] == {
+        "nodeAffinity": {
+            "requiredDuringSchedulingIgnoredDuringExecution": {
+                "nodeSelectorTerms": [
+                    {
+                        "matchExpressions": [
+                            {
+                                "key": "kubernetes.io/hostname",
+                                "operator": "NotIn",
+                                "values": ["node-a", "node-b"],
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+    }
+
+
+@pytest.mark.parametrize("value", [None, "", " , "])
+def test_with_no_excluded_nodes_the_pod_has_no_node_affinity(monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv("HERMES_K8S_SANDBOX_EXCLUDE_NODES", raising=False)
+    else:
+        monkeypatch.setenv("HERMES_K8S_SANDBOX_EXCLUDE_NODES", value)
+
+    assert "affinity" not in make()["spec"]["podTemplate"]["spec"]
+
+
 def test_the_sandbox_of_the_plugin_breaks_no_rule_of_the_policy():
     assert violations(make()) == []
 
