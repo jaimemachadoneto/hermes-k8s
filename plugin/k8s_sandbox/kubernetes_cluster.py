@@ -38,7 +38,15 @@ from .cluster import (
     SandboxStatus,
 )
 from .nix_base import KIND, LABEL_DIGEST, LABEL_KIND
-from .sandbox_spec import API_VERSION, DEFAULT_PROFILE, NAMESPACE, SHELL, VOLUME, build_sandbox
+from .sandbox_spec import (
+    API_VERSION,
+    DEFAULT_PROFILE,
+    NAMESPACE,
+    SHELL,
+    VOLUME,
+    build_sandbox,
+    node_affinity,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +109,16 @@ def _map(error: ApiException, what: str) -> ClusterError:
     if error.status == 404:
         return SandboxNotFound(f"{what}: not found")
     return ClusterError(f"{what}: {error.status} {message}")
+
+
+def _current_template() -> dict:
+    """The part of a patch that gives a sandbox the current excluded nodes.
+
+    The admission policy checks the excluded nodes at each update. A sandbox made before a change
+    of the node list fails the check until it has the new list. A merge patch replaces the list
+    and, with no excluded nodes, removes the affinity. With the same list, it changes nothing.
+    """
+    return {"podTemplate": {"spec": {"affinity": node_affinity()}}}
 
 
 class KubernetesCluster:
@@ -299,9 +317,10 @@ class KubernetesCluster:
             socket.close()
 
     def set_operating_mode(self, name: str, mode: str) -> None:
+        body = {"spec": {"operatingMode": mode, **_current_template()}}
         try:
             self._custom.patch_namespaced_custom_object(
-                GROUP, VERSION, NAMESPACE, PLURAL, name, {"spec": {"operatingMode": mode}}
+                GROUP, VERSION, NAMESPACE, PLURAL, name, body
             )
         except ApiException as error:
             raise _map(error, f"set the mode of sandbox {name}") from None
@@ -318,7 +337,7 @@ class KubernetesCluster:
     def mark_used(self, name: str, at: float) -> None:
         body = {
             "metadata": {"annotations": {LAST_USED_ANNOTATION: repr(at)}},
-            "spec": {"shutdownTime": _rfc3339(at + SANDBOX_TTL_SECONDS)},
+            "spec": {"shutdownTime": _rfc3339(at + SANDBOX_TTL_SECONDS), **_current_template()},
         }
         try:
             self._custom.patch_namespaced_custom_object(
