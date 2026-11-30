@@ -11,7 +11,9 @@ from k8s_sandbox.cluster import (
     SandboxNotReady,
 )
 from k8s_sandbox.kubernetes_cluster import KubernetesCluster
+from k8s_sandbox.sandbox_spec import build_sandbox
 from kubernetes.client.exceptions import ApiException
+from vap_rules import violations
 
 QUOTA_BODY = {
     "kind": "Status",
@@ -303,13 +305,19 @@ def test_exec_refuses_standard_input_because_the_environment_sends_it_in_the_com
         cluster.exec("hermes-a", ["x"], stdin=b"x", timeout=5, cancel=CancelToken())
 
 
-def test_set_operating_mode_patches_only_that_field(make, custom):
+def test_set_operating_mode_patches_the_mode_and_the_excluded_nodes(make, custom):
     cluster, _ = make()
     custom.objects["hermes-a"] = sandbox_object()
 
     cluster.set_operating_mode("hermes-a", "Suspended")
 
-    assert custom.calls == [("patch", "hermes-a", {"spec": {"operatingMode": "Suspended"}})]
+    assert custom.calls == [
+        (
+            "patch",
+            "hermes-a",
+            {"spec": {"operatingMode": "Suspended", "podTemplate": {"spec": CURRENT_AFFINITY}}},
+        )
+    ]
 
 
 def test_set_operating_mode_raises_not_found_for_a_missing_sandbox(make):
@@ -571,7 +579,7 @@ def test_list_gives_one_status_for_each_sandbox(make, custom):
     assert statuses == {"hermes-a": "Running", "hermes-b": "Suspended"}
 
 
-def test_mark_used_patches_the_annotation_and_the_end_of_life(make, custom):
+def test_mark_used_patches_the_annotation_the_end_of_life_and_the_excluded_nodes(make, custom):
     custom.objects["hermes-a"] = sandbox_object()
 
     make()[0].mark_used("hermes-a", 1_800_000_000.5)
@@ -582,7 +590,10 @@ def test_mark_used_patches_the_annotation_and_the_end_of_life(make, custom):
         "hermes-a",
         {
             "metadata": {"annotations": {"hermes-k8s/last-used": "1800000000.5"}},
-            "spec": {"shutdownTime": "2027-01-22T08:00:00Z"},
+            "spec": {
+                "shutdownTime": "2027-01-22T08:00:00Z",
+                "podTemplate": {"spec": CURRENT_AFFINITY},
+            },
         },
     )
 
@@ -842,3 +853,66 @@ def test_delete_archive_deletes_the_snapshot_and_ignores_a_missing_one(make, cus
     cluster.delete_archive("x")
 
     assert custom.calls == [("delete", "x"), ("delete", "x")]
+
+
+# The node exclusion of the HERMES_K8S_SANDBOX_EXCLUDE_NODES value that conftest sets.
+CURRENT_AFFINITY = {
+    "affinity": {
+        "nodeAffinity": {
+            "requiredDuringSchedulingIgnoredDuringExecution": {
+                "nodeSelectorTerms": [
+                    {
+                        "matchExpressions": [
+                            {
+                                "key": "kubernetes.io/hostname",
+                                "operator": "NotIn",
+                                "values": ["home-ops-03", "home-ops-04"],
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+    }
+}
+
+
+def merge_patch(target, patch):
+    """Apply a JSON merge patch (RFC 7386), as the API server does for a dict body."""
+    if not isinstance(patch, dict):
+        return patch
+    result = dict(target) if isinstance(target, dict) else {}
+    for key, value in patch.items():
+        if value is None:
+            result.pop(key, None)
+        else:
+            result[key] = merge_patch(result.get(key), value)
+    return result
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        lambda cluster: cluster.mark_used("hermes-a", 1_800_000_000.0),
+        lambda cluster: cluster.set_operating_mode("hermes-a", "Running"),
+        lambda cluster: cluster.set_operating_mode("hermes-a", "Suspended"),
+    ],
+    ids=["mark-used", "resume", "suspend"],
+)
+def test_an_update_gives_a_sandbox_made_before_a_node_change_the_current_excluded_nodes(
+    make, custom, monkeypatch, update
+):
+    # On 2026-11-29 the deployment added home-ops-04, and the policy refused each update to the
+    # sandboxes made before: they excluded only home-ops-03.
+    monkeypatch.setenv("HERMES_K8S_SANDBOX_EXCLUDE_NODES", "home-ops-03")
+    old = build_sandbox(
+        "hermes-a", image=IMAGE, labels={"hermes-task": "hermes-a"}, profile="default"
+    )
+    assert violations(old) == ["affinity"]
+    custom.objects["hermes-a"] = old
+    monkeypatch.setenv("HERMES_K8S_SANDBOX_EXCLUDE_NODES", "home-ops-03,home-ops-04")
+
+    update(make()[0])
+
+    (_, _, body) = custom.calls[-1]
+    assert violations(merge_patch(old, body)) == []

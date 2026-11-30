@@ -28,3 +28,8 @@ a release of this plugin.
   is a copy of the home-ops policy and names its nodes.
 - When the deployment does not set the value, the home-ops policy refuses each
   sandbox. That is correct: the rule belongs to the deployment.
+- The policy checks the excluded nodes at each update of a Sandbox, also of a
+  Sandbox that was made before a change of the list. Each update that the plugin
+  sends (the last-use mark, suspend and resume) thus writes the current list
+  into the pod template. Before this, the 11 older sandboxes failed from
+  2026-11-29 until they were deleted on 2026-11-30.

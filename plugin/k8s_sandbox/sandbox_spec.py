@@ -118,6 +118,26 @@ def _excluded_nodes() -> list[str]:
     return [node.strip() for node in value.split(",") if node.strip()]
 
 
+def node_affinity() -> dict | None:
+    """The node affinity that keeps a sandbox pod off the excluded nodes. None if there are none."""
+    nodes = _excluded_nodes()
+    if not nodes:
+        return None
+    return {
+        "nodeAffinity": {
+            "requiredDuringSchedulingIgnoredDuringExecution": {
+                "nodeSelectorTerms": [
+                    {
+                        "matchExpressions": [
+                            {"key": "kubernetes.io/hostname", "operator": "NotIn", "values": nodes}
+                        ]
+                    }
+                ]
+            }
+        }
+    }
+
+
 def build_sandbox(
     name: str,
     *,
@@ -204,23 +224,7 @@ def build_sandbox(
             ],
         },
     }
-    nodes = _excluded_nodes()
-    if nodes:
-        sandbox["spec"]["podTemplate"]["spec"]["affinity"] = {
-            "nodeAffinity": {
-                "requiredDuringSchedulingIgnoredDuringExecution": {
-                    "nodeSelectorTerms": [
-                        {
-                            "matchExpressions": [
-                                {
-                                    "key": "kubernetes.io/hostname",
-                                    "operator": "NotIn",
-                                    "values": nodes,
-                                }
-                            ]
-                        }
-                    ]
-                }
-            }
-        }
+    affinity = node_affinity()
+    if affinity is not None:
+        sandbox["spec"]["podTemplate"]["spec"]["affinity"] = affinity
     return sandbox
