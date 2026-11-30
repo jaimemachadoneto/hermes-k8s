@@ -6,6 +6,8 @@ import os
 import threading
 import time
 
+from kubernetes.config.incluster_config import SERVICE_TOKEN_FILENAME as SERVICE_TOKEN_FILE
+
 from .allowances import SETTING, allowance_labels, services_for_profile
 from .archive import REAP_INTERVAL_SECONDS, reap_expired
 from .kubernetes_cluster import KubernetesCluster
@@ -55,7 +57,18 @@ def _maintain(stop: threading.Event, interval: float = REAP_INTERVAL_SECONDS) ->
             return
 
 
+def _has_cluster_credentials() -> bool:
+    return bool(os.environ.get("KUBECONFIG")) or os.path.isfile(SERVICE_TOKEN_FILE)
+
+
 def _start_sweeps() -> None:
+    # Each Hermes process loads the plugins, also the Dashboard. Only the process that has the
+    # credentials of the cluster can sweep, and a sweep in the other processes only logs errors.
+    if not _has_cluster_credentials():
+        logger.info(
+            "No KUBECONFIG and no service account token: this process does not suspend or reap sandboxes"
+        )
+        return
     _suspend_left_running()
     # Nothing sets this event: the thread runs while Hermes runs. The tests set it to stop.
     _maintain(threading.Event())
