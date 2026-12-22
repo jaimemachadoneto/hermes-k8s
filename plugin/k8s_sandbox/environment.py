@@ -199,9 +199,10 @@ class K8sSandboxEnvironment(BaseEnvironment):
     def _resume_if_suspended(self) -> bool:
         """Resume the sandbox when it is suspended. True when it is running again.
 
-        A missing sandbox stays missing: the plugin does not make a new empty volume in the
-        middle of a session. The order is the order of `_open_sandbox`: the mark of the last
-        use moves `shutdownTime`, so it comes before the mode change.
+        The files on the volume stay. The processes and the variables that a command exported
+        in the old pod are gone. A missing sandbox stays missing: the plugin does not make a new
+        empty volume in the middle of a session. The order is the order of `_open_sandbox`: the
+        mark of the last use moves `shutdownTime`, so it comes before the mode change.
         """
         status = self._cluster.get_sandbox(self.sandbox_name)
         if status is None or status.operating_mode != SUSPENDED:
@@ -210,6 +211,9 @@ class K8sSandboxEnvironment(BaseEnvironment):
         self._cluster.mark_used(self.sandbox_name, self._clock())
         self._cluster.set_operating_mode(self.sandbox_name, RUNNING)
         self._cluster.wait_ready(self.sandbox_name, timeout=self._ready_timeout)
+        # The shell snapshot of the base class is in /tmp, an emptyDir, so the new pod does
+        # not have it. Make it again from a login shell before the command runs once more.
+        self.init_session()
         return True
 
     def _stop_command(self, command_id: str, exit_code: int) -> None:

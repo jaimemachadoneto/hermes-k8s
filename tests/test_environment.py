@@ -240,3 +240,19 @@ def test_a_failed_command_in_a_running_sandbox_is_not_retried(make_env, cluster)
 
     assert result["returncode"] == 1 and "down" in result["output"]
     assert len(calls) == 1
+
+
+def test_a_resume_rebuilds_the_login_snapshot_that_the_old_pod_lost(make_env, cluster):
+    # The snapshot of the shell is in /tmp, an emptyDir: a new pod does not have it. Without a
+    # new snapshot, the commands run with no login environment (PATH, the GitHub token script).
+    import os
+
+    env = make_env("a")
+    sandbox = cluster.sandboxes[env.sandbox_name]
+    (sandbox.directory / ".bash_profile").write_text("export FROM_LOGIN=yes\n")
+    cluster.set_operating_mode(env.sandbox_name, SUSPENDED)
+    os.remove(env._snapshot_path)
+
+    result = env.execute('echo "login=$FROM_LOGIN"')
+
+    assert "login=yes" in result["output"], result["output"]
