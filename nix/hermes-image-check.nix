@@ -1,7 +1,8 @@
 # Reads the configuration and the files of the built Hermes image. The check
 # fails when a plugin is missing from the bundled directory, when `claude` is
 # older than the minimum, when the user is not 10000, or when a file of Hermes
-# in the image does not have its patch (ADR 0012). A wrong image never reaches
+# in the image does not have its patch (ADR 0012), or when a Python package of
+# nix/uv-lock-overrides.json has another version. A wrong image never reaches
 # the registry.
 {
   pkgs,
@@ -10,6 +11,8 @@
   minClaudeVersion,
   plugins,
   patchMarkers,
+  # "name:version" of each package that nix/uv-lock-overrides.json sets.
+  pythonVersions,
 }:
 pkgs.runCommand "hermes-image-check"
   {
@@ -97,6 +100,21 @@ pkgs.runCommand "hermes-image-check"
         grep -qF -- "$marker" "$f" || fail "''${f#rootfs} does not have its patch"
       done
       [ "$found" = 1 ] || fail "the image has no $file"
+    done
+
+    # The uv.lock overrides: the image has the new version of the package, and no other version.
+    for entry in ${pkgs.lib.escapeShellArgs pythonVersions}; do
+      name=''${entry%%:*}
+      version=''${entry#*:}
+      want=0
+      for d in rootfs/nix/store/*/lib/python3*/site-packages/"$name"-*.dist-info; do
+        [ -d "$d" ] || continue
+        case "$d" in
+        */"$name-$version.dist-info") want=1 ;;
+        *) fail "the image has ''${d##*/}, want only $name $version" ;;
+        esac
+      done
+      [ "$want" = 1 ] || fail "the image has no $name $version"
     done
 
     [ "$failed" = 0 ] || exit 1
