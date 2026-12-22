@@ -75,6 +75,9 @@
             "hermes_cli/gateway_supervised_restart.py:def restart_foreign_supervised_gateway("
             "hermes_cli/gateway.py:restart_foreign_supervised_gateway("
           ];
+          pythonVersions = map (o: "${o.name}:${o.to}") (
+            builtins.fromJSON (builtins.readFile ./nix/uv-lock-overrides.json)
+          );
         };
       };
     };

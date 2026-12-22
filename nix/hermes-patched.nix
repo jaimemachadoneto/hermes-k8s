@@ -3,8 +3,13 @@
 # Hermes flake on the patched source, so the package keeps the same dependency
 # groups and build as upstream. The build fails when a patch does not apply.
 #
+# nix/uv-lock-overrides.json then sets a newer version of some Python packages
+# in uv.lock (a fix that upstream has not pinned yet). The build fails when the
+# lock does not have the version that an override expects.
+#
 # The module comes from the patched source, which is a derivation, so the
-# evaluation imports from a derivation. The patches change only Python files.
+# evaluation imports from a derivation. The patches change only Python files
+# and uv.lock.
 {
   hermes,
   system,
@@ -21,6 +26,10 @@ let
     name = "hermes-agent-source";
     src = hermes;
     inherit patches;
+    nativeBuildInputs = [ pkgs.python3 ];
+    postPatch = ''
+      python3 ${./uv-lock-override.py} uv.lock ${./uv-lock-overrides.json}
+    '';
   };
 
   # The flake-parts module of upstream; `self` gives the revision metadata.
