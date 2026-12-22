@@ -193,3 +193,66 @@ def test_a_resume_stops_when_the_end_of_life_cannot_move(make_env, cluster):
     with pytest.raises(ClusterError, match="down"):
         make_env("a")
     assert cluster.get_sandbox(env.sandbox_name).operating_mode == SUSPENDED
+
+
+def test_a_command_resumes_a_sandbox_that_was_suspended_under_the_environment(make_env, cluster):
+    # The controller suspends a sandbox when its pod ends (an out-of-memory kill, a node drain).
+    # The environment still holds the sandbox as running. The next command must resume it, not
+    # fail with "no running pod" until the session ends.
+    env = make_env("a")
+    cluster.set_operating_mode(env.sandbox_name, SUSPENDED)
+    cluster.events.clear()
+
+    result = env.execute("echo back")
+
+    assert result["returncode"] == 0, result["output"]
+    assert "back" in result["output"]
+    assert ("mode", env.sandbox_name, "Running") in cluster.events
+
+
+def test_the_resume_marks_the_use_before_it_starts_the_pod(make_env, cluster):
+    # After `shutdownTime` the controller starts no pod, so the mark must come first (as in
+    # `_open_sandbox`).
+    env = make_env("a")
+    cluster.set_operating_mode(env.sandbox_name, SUSPENDED)
+    cluster.events.clear()
+
+    env.execute("true")
+
+    marks = [i for i, e in enumerate(cluster.events) if e == ("mark", env.sandbox_name)]
+    running = cluster.events.index(("mode", env.sandbox_name, "Running"))
+    assert marks and marks[0] < running
+
+
+def test_a_failed_command_in_a_running_sandbox_is_not_retried(make_env, cluster):
+    # Only a sandbox that is suspended gets a resume and a second try. Any other exec error
+    # is reported once, so a command never runs two times.
+    env = make_env("a")
+    calls = []
+
+    def broken(name, argv, *, timeout, cancel):
+        calls.append(argv)
+        raise ClusterError("the API server is down")
+
+    cluster.exec = broken
+
+    result = env.execute("echo hi")
+
+    assert result["returncode"] == 1 and "down" in result["output"]
+    assert len(calls) == 1
+
+
+def test_a_resume_rebuilds_the_login_snapshot_that_the_old_pod_lost(make_env, cluster):
+    # The snapshot of the shell is in /tmp, an emptyDir: a new pod does not have it. Without a
+    # new snapshot, the commands run with no login environment (PATH, the GitHub token script).
+    import os
+
+    env = make_env("a")
+    sandbox = cluster.sandboxes[env.sandbox_name]
+    (sandbox.directory / ".bash_profile").write_text("export FROM_LOGIN=yes\n")
+    cluster.set_operating_mode(env.sandbox_name, SUSPENDED)
+    os.remove(env._snapshot_path)
+
+    result = env.execute('echo "login=$FROM_LOGIN"')
+
+    assert "login=yes" in result["output"], result["output"]
