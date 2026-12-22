@@ -62,6 +62,16 @@ fi
 # the kubelet then sees a mismatch and sets the bit again on the full volume.
 mkdir -p /data/nix/var/nix/builds
 chmod g-s /data/nix/store /data/nix/var/nix/builds
+# The tools of the image (/bin, the CA bundle) are store paths on the volume. With no GC root,
+# `nix store gc` in the sandbox deletes them. Make one root for each path of the image that is
+# in the volume, at each start, so a Nix base and an older volume get them, and the roots of an
+# older image go away. Each block of the registration starts with its path: a line with "/".
+roots=/data/nix/var/nix/gcroots/sandbox-image
+rm -rf "$roots"
+mkdir -p "$roots"
+grep '^/' /etc/nix/registration | sort -u | while read -r path; do
+  if [ -e "/data$path" ]; then ln -s "$path" "$roots/${path##*/}"; fi
+done
 """
 
 # A VolumeSnapshot name has at most 253 characters: lowercase letters, digits, '-' and '.'.

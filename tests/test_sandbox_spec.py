@@ -189,7 +189,9 @@ def test_the_init_container_copies_the_closure_of_the_image_into_the_volume():
     assert ".closure-copied" in script
 
 
-def _run_init_script(tmp_path, *, marker, half_copy, load_db_fails=False):
+def _run_init_script(
+    tmp_path, *, marker, half_copy, load_db_fails=False, registration="registration of the image\n"
+):
     """Run the copy script with the paths /data and /nix/store moved into `tmp_path`."""
     import subprocess
 
@@ -216,7 +218,7 @@ def _run_init_script(tmp_path, *, marker, half_copy, load_db_fails=False):
         f'exit "${{STUB_EXIT:-0}}"\n'
     )
     (bin_dir / "nix-store").chmod(0o755)
-    (tmp_path / "registration").write_text("registration of the image\n")
+    (tmp_path / "registration").write_text(registration)
     for placeholder, path in (
         ("@REG@", str(tmp_path / "registration")),
         ("@DST@", f"{data}/nix/store"),
@@ -281,6 +283,50 @@ def test_the_init_step_does_nothing_when_the_volume_has_the_marker(tmp_path):
     assert (data / "nix" / "store" / "stale" / "sub" / "f").exists()
     assert not (data / "nix" / "store" / "pkg").exists()
     assert not (tmp_path / "load-db.args").exists()
+
+
+# Two blocks of /etc/nix/registration: path, hash, size, deriver, the number of references, the
+# references. `pkg` is in the store of the image; `gone` is not in the volume.
+_REGISTRATION = (
+    "/nix/store/pkg\nsha256:aaa\n10\n\n1\n/nix/store/pkg\n/nix/store/gone\nsha256:bbb\n20\n\n0\n"
+)
+
+
+def _roots(data):
+    directory = data / "nix" / "var" / "nix" / "gcroots" / "sandbox-image"
+    return {link.name: os.readlink(link) for link in directory.iterdir()}
+
+
+def test_the_init_step_keeps_the_tools_of_the_image_from_the_garbage_collector(tmp_path):
+    # The tools of the image (/bin, the CA bundle) are store paths on the volume with no GC root.
+    # `nix store gc` in the sandbox deleted them and broke the sandbox.
+    data = _run_init_script(tmp_path, marker=False, half_copy=False, registration=_REGISTRATION)
+
+    # A root points into the store as the pod sees it. A path that is not in the volume gets none.
+    assert _roots(data) == {"pkg": "/nix/store/pkg"}
+
+
+def test_a_volume_from_a_nix_base_gets_the_roots_too(tmp_path):
+    # A Nix base, or a volume from before this change, has the marker: the copy does not run.
+    registration = "/nix/store/stale\nsha256:ccc\n30\n\n0\n"
+    data = _run_init_script(tmp_path, marker=True, half_copy=False, registration=registration)
+
+    assert _roots(data) == {"stale": "/nix/store/stale"}
+
+
+def test_the_init_step_removes_the_roots_of_an_older_image(tmp_path):
+    import shutil
+
+    data = _run_init_script(tmp_path, marker=False, half_copy=False, registration=_REGISTRATION)
+    old = data / "nix" / "var" / "nix" / "gcroots" / "sandbox-image" / "old-tool"
+    old.symlink_to("/nix/store/old-tool")
+    # Run the step once more on the same volume, as after a new pod.
+    (tmp_path / "image-store" / "pkg" / "bin").chmod(0o755)
+    shutil.rmtree(tmp_path / "bin")
+    shutil.rmtree(tmp_path / "image-store")
+    _run_init_script(tmp_path, marker=True, half_copy=False, registration=_REGISTRATION)
+
+    assert _roots(data) == {"pkg": "/nix/store/pkg"}
 
 
 def test_the_pod_has_no_service_account_token_secret_or_service_link():
