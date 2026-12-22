@@ -1,7 +1,7 @@
 # Reads the configuration and the files of the built sandbox image. The check
 # fails when the user, the entrypoint or a tool is wrong, so a wrong image
 # never reaches the registry.
-{ pkgs, image }:
+{ pkgs, image, nixpkgs }:
 let
   tools = [
     "git" "gh" "ssh" "bash" "sh" "ls" "find" "grep" "sed" "awk" "rg" "fd" "jq"
@@ -10,7 +10,7 @@ let
   ];
 in
 pkgs.runCommand "sandbox-image-check"
-  { nativeBuildInputs = [ pkgs.jq pkgs.gnutar pkgs.gzip pkgs.git pkgs.bash ]; }
+  { nativeBuildInputs = [ pkgs.jq pkgs.gnutar pkgs.gzip pkgs.git pkgs.bash pkgs.nix ]; }
   ''
     fail() { echo "FAIL: $*" >&2; failed=1; }
     failed=0
@@ -69,6 +69,23 @@ pkgs.runCommand "sandbox-image-check"
       devenv.cachix.org-1:w1cLUi8dv3hnoSPGAuibQv+f9TZLr6cv/Hm9XgU50cw=; do
       case " $keys " in *" $key "*) ;; *) fail "trusted-public-keys has no $key" ;; esac
     done
+
+    # Tools on demand (ticket 27): an agent runs `nix shell nixpkgs#<package>`. This needs the
+    # features nix-command and flakes, and a registry entry that pins `nixpkgs` to the flake
+    # input of the image. Without the entry, `nixpkgs` is the moving nixpkgs-unstable of the
+    # global registry, and a tool gets other versions than the tools of the image.
+    features=" $(sed -n 's/^experimental-features *= *//p' "$nixconf") "
+    for feature in nix-command flakes; do
+      case "$features" in *" $feature "*) ;; *) fail "nix.conf does not turn on $feature" ;; esac
+    done
+    [ -f rootfs/etc/nix/registry.json ] && [ ! -L rootfs/etc/nix/registry.json ] \
+      || fail "/etc/nix/registry.json is not a real file"
+    mkdir registry-home
+    # The build sandbox has no network: Nix then writes a warning to stderr. Compare stdout only.
+    resolved=$(env -i HOME="$PWD/registry-home" NIX_CONF_DIR="$PWD/rootfs/etc/nix" \
+      NIX_CONFIG='flake-registry =' ${pkgs.nix}/bin/nix registry resolve --offline nixpkgs 2>registry.err) || true
+    want="github:NixOS/nixpkgs/${nixpkgs.rev}?narHash=${pkgs.lib.escapeURL nixpkgs.narHash}"
+    [ "$resolved" = "$want" ] || fail "nixpkgs resolves to '$resolved', want '$want' ($(cat registry.err))"
 
     # The GitHub tokens (ADR 0008): the exec of a command is not a login shell, so
     # BASH_ENV must name the script, and the system file of git must be in /etc.

@@ -2,10 +2,31 @@
 # 10000 with a read-only root file system, and it mounts a volume at /nix and
 # at /workspace. The volume at /nix hides the store of the image, so nothing
 # here may depend on a Nix daemon or on state in /nix/var.
-{ pkgs, pkgs-unstable }:
+{ pkgs, pkgs-unstable, nixpkgs }:
 let
   inherit (pkgs) lib;
   uid = "10000";
+
+  # Tools on demand (ticket 27): `nix shell nixpkgs#<package>` must give the
+  # versions of the image, not the nixpkgs-unstable of the global registry.
+  # The system registry pins `nixpkgs` to the flake input of the image.
+  registry = pkgs.writeText "registry.json" (builtins.toJSON {
+    version = 2;
+    flakes = [
+      {
+        from = {
+          type = "indirect";
+          id = "nixpkgs";
+        };
+        to = {
+          type = "github";
+          owner = "NixOS";
+          repo = "nixpkgs";
+          inherit (nixpkgs) rev narHash lastModified;
+        };
+      }
+    ];
+  });
 
   # The service of the Nix cache in home-ops (namespace system).
   nixCache = "http://nix-cache.system.svc.cluster.local:8501";
@@ -102,6 +123,7 @@ pkgs.dockerTools.buildLayeredImage {
 
     # The init step of a sandbox and the builder read this file.
     cp ${registration} etc/nix/registration
+    cp ${registry} etc/nix/registry.json
 
     ln -s ${pkgs.tini}/bin/tini usr/bin/tini
     ln -s ${pkgs.coreutils}/bin/env usr/bin/env
