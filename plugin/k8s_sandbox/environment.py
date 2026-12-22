@@ -18,6 +18,7 @@ from .cluster import (
     CancelToken,
     Cluster,
     ClusterError,
+    ExecResult,
     sandbox_name,
 )
 from .lifecycle import Clock, UseMarker
@@ -171,8 +172,19 @@ class K8sSandboxEnvironment(BaseEnvironment):
         def exec_fn() -> tuple[str, int]:
             # Mark at the start and at the end, so a long command does not look idle.
             self._use.mark()
+
+            def run() -> ExecResult:
+                return self._cluster.exec(self.sandbox_name, argv, timeout=timeout, cancel=cancel)
+
             try:
-                result = self._cluster.exec(self.sandbox_name, argv, timeout=timeout, cancel=cancel)
+                try:
+                    result = run()
+                except ClusterError:
+                    # The controller suspends a sandbox when its pod ends (an out-of-memory kill,
+                    # a node drain). Resume it and try once more. Any other error is reported.
+                    if not self._resume_if_suspended():
+                        raise
+                    result = run()
             except ClusterError as error:
                 # The handle of Hermes turns an exception into exit code 1 with no text.
                 logger.warning("exec in sandbox %s failed: %s", self.sandbox_name, error)
@@ -183,6 +195,22 @@ class K8sSandboxEnvironment(BaseEnvironment):
             return result.output, result.exit_code
 
         return _ThreadedProcessHandle(exec_fn, cancel_fn=cancel.cancel)
+
+    def _resume_if_suspended(self) -> bool:
+        """Resume the sandbox when it is suspended. True when it is running again.
+
+        A missing sandbox stays missing: the plugin does not make a new empty volume in the
+        middle of a session. The order is the order of `_open_sandbox`: the mark of the last
+        use moves `shutdownTime`, so it comes before the mode change.
+        """
+        status = self._cluster.get_sandbox(self.sandbox_name)
+        if status is None or status.operating_mode != SUSPENDED:
+            return False
+        logger.warning("sandbox %s was suspended under the session; resuming it", self.sandbox_name)
+        self._cluster.mark_used(self.sandbox_name, self._clock())
+        self._cluster.set_operating_mode(self.sandbox_name, RUNNING)
+        self._cluster.wait_ready(self.sandbox_name, timeout=self._ready_timeout)
+        return True
 
     def _stop_command(self, command_id: str, exit_code: int) -> None:
         """Stop the command in the sandbox after a timeout or a cancel.
