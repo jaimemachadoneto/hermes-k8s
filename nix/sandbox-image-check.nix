@@ -81,10 +81,11 @@ pkgs.runCommand "sandbox-image-check"
     [ -f rootfs/etc/nix/registry.json ] && [ ! -L rootfs/etc/nix/registry.json ] \
       || fail "/etc/nix/registry.json is not a real file"
     mkdir registry-home
+    # The build sandbox has no network: Nix then writes a warning to stderr. Compare stdout only.
     resolved=$(env -i HOME="$PWD/registry-home" NIX_CONF_DIR="$PWD/rootfs/etc/nix" \
-      NIX_CONFIG='flake-registry =' ${pkgs.nix}/bin/nix registry resolve nixpkgs 2>&1) || true
+      NIX_CONFIG='flake-registry =' ${pkgs.nix}/bin/nix registry resolve --offline nixpkgs 2>registry.err) || true
     want="github:NixOS/nixpkgs/${nixpkgs.rev}?narHash=${pkgs.lib.escapeURL nixpkgs.narHash}"
-    [ "$resolved" = "$want" ] || fail "nixpkgs resolves to '$resolved', want '$want'"
+    [ "$resolved" = "$want" ] || fail "nixpkgs resolves to '$resolved', want '$want' ($(cat registry.err))"
 
     # The GitHub tokens (ADR 0008): the exec of a command is not a login shell, so
     # BASH_ENV must name the script, and the system file of git must be in /etc.
