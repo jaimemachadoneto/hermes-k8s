@@ -29,7 +29,7 @@
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
       pkgs-unstable = nixpkgs-unstable.legacyPackages.${system};
-      sandbox-image = import ./nix/sandbox-image.nix { inherit pkgs pkgs-unstable; };
+      sandbox-image = import ./nix/sandbox-image.nix { inherit pkgs pkgs-unstable nixpkgs; };
       # Only claude-code is unfree, and only by its name.
       pkgs-unfree = import nixpkgs-unstable {
         inherit system;
@@ -51,7 +51,7 @@
 
       checks.${system} = {
         sandbox-image = import ./nix/sandbox-image-check.nix {
-          inherit pkgs;
+          inherit pkgs nixpkgs;
           image = sandbox-image;
         };
         nix-base-build = import ./nix/nix-base-build-check.nix {

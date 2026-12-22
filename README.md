@@ -10,6 +10,12 @@ The flake builds the sandbox image with `dockerTools`.
 - `push-image` pushes the image to `ghcr.io/jaimemachadoneto/hermes-sandbox`
   and prints the digest. The token of `gh` needs the scope `write:packages`.
 
+An agent gets a program that is not in the image with
+`nix shell nixpkgs#<package> -c <command>`. The paths come through the Nix
+cache. `/etc/nix/registry.json` pins `nixpkgs` to the `nixpkgs` input of the
+flake, so a tool from `nix shell` has the same versions as the image. When a
+tool is used often, add it to the package list of the image and to the check.
+
 ## Hermes patches
 
 The Hermes image builds Hermes from the pinned tag with the patches in
