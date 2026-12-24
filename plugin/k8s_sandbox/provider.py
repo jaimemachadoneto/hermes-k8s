@@ -43,6 +43,9 @@ class K8sSandboxProvider(TerminalEnvironmentProvider):
     is_container = True
     # The plugin finds a sandbox by its name, so two non-persistent sessions must not share one.
     session_isolated_when_nonpersistent = True
+    # The environment gives `exec_prefix()`: Hermes can run the browser and the screen of
+    # `bot_desktop` in the sandbox, away from the secrets of the Hermes pod (ticket 26).
+    supports_streams = True
 
     def __init__(
         self,

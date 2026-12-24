@@ -224,6 +224,20 @@ class K8sSandboxEnvironment(BaseEnvironment):
         self.init_session()
         return True
 
+    def exec_prefix(self, *, user: str | None = None, interactive: bool = True) -> list[str]:
+        """The local argv of a stream into the sandbox (ticket 26): the DevTools forward of the
+        browser and the RFB relay of the screen.
+
+        Hermes calls it for each stream, with no exec of the environment, so a sandbox that was
+        suspended or lost its pod is restarted here. `user` is ignored: the pod runs as one user,
+        and Hermes uses the default user when it finds no other.
+        """
+        status = self._cluster.get_sandbox(self.sandbox_name)
+        if status is not None and (status.operating_mode == SUSPENDED or status.failed):
+            self._restart_if_stopped()
+        self._use.mark()
+        return self._cluster.stream_prefix(self.sandbox_name, interactive=interactive)
+
     def _stop_failed_pod(self) -> None:
         """Remove a failed pod (an eviction) through a suspend.
 

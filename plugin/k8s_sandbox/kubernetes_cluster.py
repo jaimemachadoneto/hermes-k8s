@@ -11,6 +11,8 @@ import json
 import logging
 import math
 import re
+import sys
+from pathlib import Path
 import time
 from collections.abc import Callable
 from datetime import datetime
@@ -119,6 +121,10 @@ def _current_template() -> dict:
     and, with no excluded nodes, removes the affinity. With the same list, it changes nothing.
     """
     return {"podTemplate": {"spec": {"affinity": node_affinity()}}}
+
+
+# The helper of the exec stream (ticket 26). It runs as a script, so it is a path, not a module.
+_EXEC_STREAM = str(Path(__file__).with_name("exec_stream.py"))
 
 
 class KubernetesCluster:
@@ -285,6 +291,13 @@ class KubernetesCluster:
                     f"the pod of sandbox {name} is still there after {timeout:.0f} seconds"
                 )
             time.sleep(self._poll)
+
+    def stream_prefix(self, name: str, *, interactive: bool) -> list[str]:
+        # A new process: Hermes keeps its pipes open for the life of the stream (ticket 26).
+        argv = [sys.executable, _EXEC_STREAM, "--namespace", NAMESPACE, "--container", SHELL]
+        if not interactive:
+            argv.append("--no-stdin")
+        return [*argv, name, "--"]
 
     def exec(
         self,

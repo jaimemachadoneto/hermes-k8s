@@ -207,6 +207,24 @@ class FakeCluster:
         if sandbox.failed or sandbox.operating_mode != SUSPENDED:
             raise SandboxNotReady(f"the pod of sandbox {name} is still there")
 
+    def stream_prefix(self, name: str, *, interactive: bool) -> list[str]:
+        # A local process in the directory of the sandbox, with the environment of `exec`. As in
+        # the real cluster (404 on the exec), a sandbox with no running pod gives no stream.
+        sandbox = self.sandboxes[name]
+        if not sandbox.status().ready:
+            return ["sh", "-c", f"echo 'sandbox {name} has no running pod' >&2; exit 1"]
+        script = 'cd "$0" && exec "$@"' + ("" if interactive else " </dev/null")
+        return [
+            "env",
+            "-i",
+            f"PATH={os.environ.get('PATH', '')}",
+            f"HOME={sandbox.directory}",
+            "sh",
+            "-c",
+            script,
+            str(sandbox.directory),
+        ]
+
     def fail_pod(self, name: str) -> None:
         """Make the pod fail, as an eviction does. The Sandbox stays Running."""
         self.sandboxes[name].failed = True
