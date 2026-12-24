@@ -57,6 +57,9 @@ class FakeSandbox:
     shutdown_time: float | None = None
     # The resourceVersion: each change of the object gives a new one.
     version: int = 1
+    # True when the pod failed (an eviction). Only a suspend clears it: the controller then
+    # deletes the failed pod.
+    failed: bool = False
 
     @property
     def pod_name(self) -> str:
@@ -71,11 +74,12 @@ class FakeSandbox:
         return SandboxStatus(
             self.name,
             self.operating_mode,
-            self.ready and not suspended,
+            self.ready and not suspended and not self.failed,
             suspended,
             self.last_used,
             resource_version=str(self.version),
             managed=TASK_LABEL in self.labels,
+            failed=self.failed and not suspended,
         )
 
 
@@ -196,6 +200,17 @@ class FakeCluster:
                 raise SandboxNotReady(name)
             time.sleep(_POLL_SECONDS)
 
+    def wait_stopped(self, name: str, *, timeout: float) -> None:
+        sandbox = self.sandboxes.get(name)
+        if sandbox is None:
+            raise SandboxNotFound(name)
+        if sandbox.failed or sandbox.operating_mode != SUSPENDED:
+            raise SandboxNotReady(f"the pod of sandbox {name} is still there")
+
+    def fail_pod(self, name: str) -> None:
+        """Make the pod fail, as an eviction does. The Sandbox stays Running."""
+        self.sandboxes[name].failed = True
+
     def exec(
         self,
         name: str,
@@ -246,6 +261,8 @@ class FakeCluster:
         if sandbox is None:
             raise SandboxNotFound(name)
         sandbox.operating_mode = mode
+        if mode == SUSPENDED:
+            sandbox.failed = False
         sandbox.version += 1
         self.events.append(("mode", name, mode))
 

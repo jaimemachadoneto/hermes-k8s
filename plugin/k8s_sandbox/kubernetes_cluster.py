@@ -212,9 +212,12 @@ class KubernetesCluster:
     def _status(name: str, item: dict) -> SandboxStatus:
         mode = item.get("spec", {}).get("operatingMode") or "Running"
         suspended = mode == SUSPENDED
-        ready = any(
-            c.get("type") == "Ready" and c.get("status") == "True"
-            for c in item.get("status", {}).get("conditions", [])
+        conditions = item.get("status", {}).get("conditions", [])
+        ready = any(c.get("type") == "Ready" and c.get("status") == "True" for c in conditions)
+        # The controller sets Finished=True when the pod fails. An old Finished condition does
+        # not count when the sandbox is ready again.
+        finished = any(
+            c.get("type") == "Finished" and c.get("status") == "True" for c in conditions
         )
         metadata = item.get("metadata", {})
         stamp = (metadata.get("annotations") or {}).get(LAST_USED_ANNOTATION)
@@ -232,6 +235,7 @@ class KubernetesCluster:
             last_used,
             resource_version=metadata.get("resourceVersion"),
             managed=TASK_LABEL in (metadata.get("labels") or {}),
+            failed=finished and not ready and not suspended,
         )
 
     def get_sandbox(self, name: str) -> SandboxStatus | None:
@@ -265,6 +269,21 @@ class KubernetesCluster:
                     raise quota
             if time.monotonic() >= deadline:
                 raise SandboxNotReady(f"sandbox {name} is not ready after {timeout:.0f} seconds")
+            time.sleep(self._poll)
+
+    def wait_stopped(self, name: str, *, timeout: float) -> None:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                self._core.read_namespaced_pod(name, NAMESPACE)
+            except ApiException as error:
+                if error.status == 404:
+                    return
+                raise _map(error, f"read pod {name}") from None
+            if time.monotonic() >= deadline:
+                raise SandboxNotReady(
+                    f"the pod of sandbox {name} is still there after {timeout:.0f} seconds"
+                )
             time.sleep(self._poll)
 
     def exec(

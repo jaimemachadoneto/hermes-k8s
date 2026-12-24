@@ -146,7 +146,9 @@ class K8sSandboxEnvironment(BaseEnvironment):
             # last use moves `shutdownTime`, so it must come before the resume. A failure here
             # stops the resume: without the mark, the wait for the pod could only time out.
             self._cluster.mark_used(self.sandbox_name, self._clock())
-            if status.operating_mode == SUSPENDED:
+            if status.failed:
+                self._stop_failed_pod()
+            if status.operating_mode == SUSPENDED or status.failed:
                 self._cluster.set_operating_mode(self.sandbox_name, RUNNING)
                 logger.info("Resumed sandbox %s", self.sandbox_name)
         self._cluster.wait_ready(self.sandbox_name, timeout=self._ready_timeout)
@@ -182,7 +184,7 @@ class K8sSandboxEnvironment(BaseEnvironment):
                 except ClusterError:
                     # The controller suspends a sandbox when its pod ends (an out-of-memory kill,
                     # a node drain). Resume it and try once more. Any other error is reported.
-                    if not self._resume_if_suspended():
+                    if not self._restart_if_stopped():
                         raise
                     result = run()
             except ClusterError as error:
@@ -196,8 +198,8 @@ class K8sSandboxEnvironment(BaseEnvironment):
 
         return _ThreadedProcessHandle(exec_fn, cancel_fn=cancel.cancel)
 
-    def _resume_if_suspended(self) -> bool:
-        """Resume the sandbox when it is suspended. True when it is running again.
+    def _restart_if_stopped(self) -> bool:
+        """Resume the sandbox when it is suspended or its pod failed. True when it runs again.
 
         The files on the volume stay. The processes and the variables that a command exported
         in the old pod are gone. A missing sandbox stays missing: the plugin does not make a new
@@ -205,16 +207,32 @@ class K8sSandboxEnvironment(BaseEnvironment):
         mark of the last use moves `shutdownTime`, so it comes before the mode change.
         """
         status = self._cluster.get_sandbox(self.sandbox_name)
-        if status is None or status.operating_mode != SUSPENDED:
+        if status is None or not (status.operating_mode == SUSPENDED or status.failed):
             return False
-        logger.warning("sandbox %s was suspended under the session; resuming it", self.sandbox_name)
+        logger.warning(
+            "sandbox %s was %s under the session; resuming it",
+            self.sandbox_name,
+            "stopped by a failed pod" if status.failed else "suspended",
+        )
         self._cluster.mark_used(self.sandbox_name, self._clock())
+        if status.failed:
+            self._stop_failed_pod()
         self._cluster.set_operating_mode(self.sandbox_name, RUNNING)
         self._cluster.wait_ready(self.sandbox_name, timeout=self._ready_timeout)
         # The shell snapshot of the base class is in /tmp, an emptyDir, so the new pod does
         # not have it. Make it again from a login shell before the command runs once more.
         self.init_session()
         return True
+
+    def _stop_failed_pod(self) -> None:
+        """Remove a failed pod (an eviction) through a suspend.
+
+        With `failedPodPolicy: Retain` the controller keeps the failed pod and starts no new one.
+        The plugin may not delete pods, so it suspends the Sandbox: the controller then deletes
+        the pod. The caller resumes it. The volume stays.
+        """
+        self._cluster.set_operating_mode(self.sandbox_name, SUSPENDED)
+        self._cluster.wait_stopped(self.sandbox_name, timeout=self._ready_timeout)
 
     def _stop_command(self, command_id: str, exit_code: int) -> None:
         """Stop the command in the sandbox after a timeout or a cancel.
