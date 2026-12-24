@@ -54,12 +54,43 @@ let
     gzip
     unzip
     which
-    python3
+    # Pillow: the Screen pane of Hermes grabs its thumbnail in the sandbox (ticket 25).
+    (python3.withPackages (ps: [ ps.pillow ]))
     nix
     # direnv of nixos-26.05 has an old golang.org/x/mod with HIGH CVEs (the release scan).
     pkgs-unstable.direnv
     pkgs-unstable.devenv
   ];
+
+  # The screen of the browser (ticket 25): the binaries of REQUIRED_BINARIES in
+  # tools/bot_desktop/runtime.py of Hermes, and what its launcher.sh also runs (xset,
+  # xsetroot, setsid, a terminal for the person who takes over). Hermes checks them with
+  # `command -v` in a plain exec, so they must be on PATH, not behind `nix shell`.
+  screen = with pkgs; [
+    tigervnc
+    xfwm4
+    xfce4-panel
+    xfdesktop
+    xfce4-settings
+    xfce4-terminal
+    dbus
+    xauth
+    xdpyinfo
+    setxkbmap
+    xprop
+    xset
+    xsetroot
+    util-linux
+    hicolor-icon-theme
+    adwaita-icon-theme
+    dejavu_fonts
+    chromium
+  ];
+  fontsConf = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
+  # Hermes finds the browser at $PLAYWRIGHT_BROWSERS_PATH/chromium-*/chrome-linux64/chrome and
+  # never downloads one in the sandbox. No nixpkgs build has the Playwright revision of Hermes;
+  # Hermes drives the browser with raw CDP, so the Chromium of the pinned nixpkgs is enough.
+  playwrightDir = "opt/playwright/chromium-${pkgs.chromium.version}/chrome-linux64";
 
   # The builder of a Nix base (ADR 0003). The Nix base Job runs it, and the init step of a
   # sandbox does the same copy with a shell script in `sandbox_spec.py`.
@@ -74,7 +105,7 @@ let
     text = builtins.readFile ./nix-base-build.sh;
   };
 
-  contents = tools ++ [
+  contents = tools ++ screen ++ [
     builder
     pkgs.dockerTools.binSh
     pkgs.dockerTools.caCertificates
@@ -125,6 +156,15 @@ pkgs.dockerTools.buildLayeredImage {
     cp ${registration} etc/nix/registration
     cp ${registry} etc/nix/registry.json
 
+    # The screen (ticket 25). The dbus of Nix reads /etc/dbus-1/session.conf, and fontconfig
+    # reads /etc/fonts/fonts.conf. Real files, as above. The dbus package links /etc/dbus-1 to
+    # its own etc, where session.conf is an empty stub: the real one is in share/dbus-1.
+    rm -rf etc/dbus-1 etc/fonts
+    mkdir -p etc/dbus-1 etc/fonts ${playwrightDir}
+    cp ${pkgs.dbus}/share/dbus-1/session.conf etc/dbus-1/session.conf
+    cp ${fontsConf} etc/fonts/fonts.conf
+    ln -s ${pkgs.chromium}/bin/chromium ${playwrightDir}/chrome
+
     ln -s ${pkgs.tini}/bin/tini usr/bin/tini
     ln -s ${pkgs.coreutils}/bin/env usr/bin/env
     # Clear setgid: a directory can inherit it on the runner (fsGroup), and the
@@ -153,6 +193,7 @@ pkgs.dockerTools.buildLayeredImage {
       "NIX_SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt"
       "BASH_ENV=/etc/sandbox/github-env.sh"
       "GIT_CONFIG_SYSTEM=/etc/gitconfig"
+      "PLAYWRIGHT_BROWSERS_PATH=/opt/playwright"
     ];
   };
 }

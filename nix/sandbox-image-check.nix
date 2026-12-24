@@ -8,6 +8,13 @@ let
     "curl" "tar" "gzip" "unzip" "which" "python3" "nix" "devenv" "direnv" "tini"
     "nix-base-build" "nix-store"
   ];
+  # The screen of the browser (ticket 25). Hermes checks REQUIRED_BINARIES of
+  # tools/bot_desktop/runtime.py with `command -v` in a plain exec, so they must be in /bin, not
+  # behind `nix shell`. launcher.sh also runs xset and xsetroot, and starts the screen with setsid.
+  screen = [
+    "Xvnc" "xfwm4" "xfce4-panel" "xfdesktop" "xfsettingsd" "dbus-run-session" "xauth" "xdpyinfo"
+    "setxkbmap" "xprop" "xset" "xsetroot" "setsid" "xfce4-terminal"
+  ];
 in
 pkgs.runCommand "sandbox-image-check"
   { nativeBuildInputs = [ pkgs.jq pkgs.gnutar pkgs.gzip pkgs.git pkgs.bash pkgs.nix ]; }
@@ -49,6 +56,27 @@ pkgs.runCommand "sandbox-image-check"
     for tool in ${pkgs.lib.escapeShellArgs tools}; do
       resolve "/bin/$tool" || fail "tool $tool is not in /bin"
     done
+    for tool in ${pkgs.lib.escapeShellArgs screen}; do
+      resolve "/bin/$tool" || fail "screen binary $tool is not in /bin"
+    done
+    # Hermes finds the browser with this glob (`_CHROMIUM_PROBE` of tools/bot_desktop/sandbox_host.py)
+    # and never downloads one in the sandbox.
+    # A loop, not `ls`: stdenv sets nullglob, and `ls -d` of no match lists ".".
+    chrome=
+    for c in rootfs/opt/playwright/chromium-*/chrome-linux64/chrome; do
+      if resolve "''${c#rootfs}"; then chrome=$c; fi
+    done
+    [ -n "$chrome" ] || fail "no Chromium at /opt/playwright/chromium-*/chrome-linux64/chrome"
+    [ "$(cfg '.config.Env | map(select(startswith("PLAYWRIGHT_BROWSERS_PATH="))) | join(" ")')" = "PLAYWRIGHT_BROWSERS_PATH=/opt/playwright" ] \
+      || fail "Env has no PLAYWRIGHT_BROWSERS_PATH=/opt/playwright"
+    # The dbus of Nix reads /etc/dbus-1/session.conf: without it, the session of Xfce does not start.
+    # The dbus package has an empty stub at etc/dbus-1/session.conf: the real file has <listen>.
+    grep -qs '<listen>' rootfs/etc/dbus-1/session.conf || fail "/etc/dbus-1/session.conf is not the session config of dbus"
+    # Without fonts, Chromium shows no text.
+    grep -qs 'dejavu-fonts' rootfs/etc/fonts/fonts.conf || fail "/etc/fonts/fonts.conf names no DejaVu fonts"
+    # The Screen pane grabs its thumbnail in the sandbox with Pillow (`_GRAB_SCRIPT`).
+    grep -Eq '^/nix/store/[a-z0-9]+-python3\.[0-9]+-pillow-' rootfs/etc/nix/registration \
+      || fail "python3 of the image has no Pillow"
     resolve /usr/bin/tini || fail "/usr/bin/tini is missing"
     resolve /etc/ssl/certs/ca-bundle.crt || fail "CA certificates are missing"
 
