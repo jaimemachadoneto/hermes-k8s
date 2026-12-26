@@ -256,3 +256,29 @@ def test_a_resume_rebuilds_the_login_snapshot_that_the_old_pod_lost(make_env, cl
     result = env.execute('echo "login=$FROM_LOGIN"')
 
     assert "login=yes" in result["output"], result["output"]
+
+
+def test_a_command_restarts_a_sandbox_whose_pod_failed(make_env, cluster):
+    # An evicted pod stays Failed: the Sandbox is still Running, and with
+    # `failedPodPolicy: Retain` the controller starts no new pod. A suspend deletes the pod, and
+    # the resume starts a new one.
+    env = make_env("a")
+    cluster.fail_pod(env.sandbox_name)
+    cluster.events.clear()
+
+    result = env.execute("echo back")
+
+    assert result["returncode"] == 0, result["output"]
+    assert "back" in result["output"]
+    modes = [e for e in cluster.events if e[0] == "mode"]
+    assert modes == [("mode", env.sandbox_name, "Suspended"), ("mode", env.sandbox_name, "Running")]
+
+
+def test_a_new_session_restarts_a_sandbox_whose_pod_failed(make_env, cluster):
+    env = make_env("a")
+    cluster.fail_pod(env.sandbox_name)
+
+    again = make_env("a")
+
+    assert again.execute("echo back")["returncode"] == 0
+    assert ("mode", env.sandbox_name, "Running") in cluster.events

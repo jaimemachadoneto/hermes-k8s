@@ -31,11 +31,14 @@ def api_error(status, body):
     return ApiException(status=status, reason="x", body=json.dumps(body))
 
 
-def sandbox_object(*, mode="Running", ready="True", message=""):
+def sandbox_object(*, mode="Running", ready="True", message="", finished=None):
+    conditions = [{"type": "Ready", "status": ready, "message": message}]
+    if finished is not None:
+        conditions.append({"type": "Finished", "status": finished, "reason": "PodFailed"})
     return {
         "metadata": {"name": "hermes-a"},
         "spec": {"operatingMode": mode},
-        "status": {"conditions": [{"type": "Ready", "status": ready, "message": message}]},
+        "status": {"conditions": conditions},
     }
 
 
@@ -81,8 +84,14 @@ class StubCustom:
 class StubCore:
     def __init__(self):
         self.pod_ready, self.pvcs, self.deleted = True, {"data-hermes-a"}, []
+        self.pod_reads = 0
+        # The number of reads after which the pod is gone (404). None: it stays.
+        self.pod_gone_after = None
 
     def read_namespaced_pod(self, name, namespace, **kw):
+        self.pod_reads += 1
+        if self.pod_gone_after is not None and self.pod_reads > self.pod_gone_after:
+            raise api_error(404, {"message": "not found"})
         ready = "True" if self.pod_ready else "False"
         return type(
             "Pod",
@@ -916,3 +925,36 @@ def test_an_update_gives_a_sandbox_made_before_a_node_change_the_current_exclude
 
     (_, _, body) = custom.calls[-1]
     assert violations(merge_patch(old, body)) == []
+
+
+def test_the_status_tells_a_sandbox_whose_pod_failed(make, custom):
+    # The controller sets Finished=True (reason PodFailed) when the pod fails, for example after
+    # an eviction. The Sandbox stays Running and is not ready.
+    cluster, _ = make()
+    custom.objects["hermes-a"] = sandbox_object(ready="False", finished="True")
+    assert cluster.get_sandbox("hermes-a").failed
+
+    # A Finished condition from before a restart does not count when the sandbox is ready again.
+    custom.objects["hermes-a"] = sandbox_object(ready="True", finished="True")
+    assert not cluster.get_sandbox("hermes-a").failed
+
+    custom.objects["hermes-a"] = sandbox_object()
+    assert not cluster.get_sandbox("hermes-a").failed
+
+
+def test_wait_stopped_returns_when_the_pod_is_gone(make, custom, core):
+    cluster, _ = make()
+    custom.objects["hermes-a"] = sandbox_object(mode="Suspended", ready="False")
+    core.pod_gone_after = 2
+
+    cluster.wait_stopped("hermes-a", timeout=5)
+
+    assert core.pod_reads == 3
+
+
+def test_wait_stopped_times_out_when_the_pod_stays(make, custom, core):
+    cluster, _ = make()
+    custom.objects["hermes-a"] = sandbox_object(mode="Suspended", ready="False")
+
+    with pytest.raises(SandboxNotReady):
+        cluster.wait_stopped("hermes-a", timeout=0.1)

@@ -76,6 +76,9 @@ class SandboxStatus:
     resource_version: str | None = None
     # True when the plugin made the Sandbox (it has the label TASK_LABEL).
     managed: bool = True
+    # True when the pod failed (for example an eviction) and no new pod runs. The Sandbox stays
+    # Running, and with `failedPodPolicy: Retain` the controller starts no new pod.
+    failed: bool = False
 
 
 @dataclass(frozen=True)
@@ -154,6 +157,10 @@ class Cluster(Protocol):
 
     def wait_ready(self, name: str, *, timeout: float) -> SandboxStatus:
         """Wait for the Ready condition. Raise SandboxNotReady after `timeout` seconds."""
+        ...
+
+    def wait_stopped(self, name: str, *, timeout: float) -> None:
+        """Wait until the Sandbox has no pod. Raise SandboxNotReady after `timeout` seconds."""
         ...
 
     def exec(
