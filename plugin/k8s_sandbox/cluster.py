@@ -163,6 +163,13 @@ class Cluster(Protocol):
         """Wait until the Sandbox has no pod. Raise SandboxNotReady after `timeout` seconds."""
         ...
 
+    def stream_prefix(self, name: str, *, interactive: bool) -> list[str]:
+        """A local argv that runs the rest of the argv in the pod, with stdin and stdout as pipes.
+
+        With `interactive` False, the remote command gets no input.
+        """
+        ...
+
     def exec(
         self,
         name: str,
