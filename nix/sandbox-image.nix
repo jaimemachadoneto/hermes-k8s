@@ -161,7 +161,10 @@ pkgs.dockerTools.buildLayeredImage {
     # its own etc, where session.conf is an empty stub: the real one is in share/dbus-1.
     rm -rf etc/dbus-1 etc/fonts
     mkdir -p etc/dbus-1 etc/fonts ${playwrightDir}
-    cp ${pkgs.dbus}/share/dbus-1/session.conf etc/dbus-1/session.conf
+    # dbus-daemon reads /etc/dbus-1/session.conf, and the file in share includes that path:
+    # remove that line, or the copy includes itself and the session does not start.
+    sed '\|<include[^>]*>/etc/dbus-1/session.conf</include>|d' \
+      ${pkgs.dbus}/share/dbus-1/session.conf > etc/dbus-1/session.conf
     cp ${fontsConf} etc/fonts/fonts.conf
     ln -s ${pkgs.chromium}/bin/chromium ${playwrightDir}/chrome
 

@@ -72,6 +72,10 @@ pkgs.runCommand "sandbox-image-check"
     # The dbus of Nix reads /etc/dbus-1/session.conf: without it, the session of Xfce does not start.
     # The dbus package has an empty stub at etc/dbus-1/session.conf: the real file has <listen>.
     grep -qs '<listen>' rootfs/etc/dbus-1/session.conf || fail "/etc/dbus-1/session.conf is not the session config of dbus"
+    # dbus-daemon reads /etc/dbus-1/session.conf. A copy of share/dbus-1/session.conf includes
+    # /etc/dbus-1/session.conf, so it includes itself, and the session does not start.
+    ! grep -qs '<include[^>]*>/etc/dbus-1/session.conf</include>' rootfs/etc/dbus-1/session.conf \
+      || fail "/etc/dbus-1/session.conf includes itself"
     # Without fonts, Chromium shows no text.
     grep -qs 'dejavu-fonts' rootfs/etc/fonts/fonts.conf || fail "/etc/fonts/fonts.conf names no DejaVu fonts"
     # The Screen pane grabs its thumbnail in the sandbox with Pillow (`_GRAB_SCRIPT`).
